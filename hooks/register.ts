@@ -1664,16 +1664,15 @@ export const register: Register = (on, options) => {
       const writes = s.stepWrites
       const write = !compacted ? written : writes ? writes.tokens : s.steps && s.coldWritePending ? written : 0
       // The sum also holds each request's new tool output, so a long warm turn can write half the context in all; when
-      // the steps reported usage, a cold write is one request writing half of it again.
-      // A request this hook did not see (a hook above routed its step past it) still counts in the turn's total; before any
-      // compaction, what the seen steps leave of that total is read as one request, so it can still be the cold write.
-      const unseen = !compacted && writes ? Math.max(0, written - writes.tokens) : 0
-      const rewrote = writes ? Math.max(writes.largest, unseen) : write
+      // the steps reported usage, a cold write is one request writing half of it again. A request whose step a hook above
+      // routed past this one is in the total but in no step; the total cannot say which request wrote what, so it is not
+      // scored here: read as one request it would make a long warm turn cold again. A send the guard saw go cold still is.
+      const rewrote = writes ? writes.largest : write
       const full = prev > 20000 && rewrote >= 0.5 * prev
       if (full || (s.coldWritePending && write > 0)) {
-        // Priced per request when every write was seen in a step; otherwise at the tier of the context the comeback re-sent.
+        // Priced per request when the steps reported usage; otherwise at the tier of the context the comeback re-sent.
         const price = priceOf(s.lastModel, prev || s.ctx)
-        const usd = writes?.priced && !unseen ? writes.usd : price ? write * price[1] / 1e6 : null
+        const usd = writes?.priced ? writes.usd : price ? write * price[1] / 1e6 : null
         s.misses.push({ at: now, tokens: write, usd })
         const hold = autoWindow(s, now, AUTO_WARM_MS)
         const extend = hold > 0 && s.deadline < now + hold && s.offs === offs

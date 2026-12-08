@@ -1838,17 +1838,18 @@ describe('per-request pricing and window extension', () => {
     expect((await $.command.run(run('cache-watch', ''))).text).toMatch(/session     1 cold write paid/)
   })
 
-  test('a cold write in a request no step showed this hook still counts from the turn\'s total', async ($, on) => {
+  test('warm requests whose steps a hook above routed past this one do not make the turn a cold write', async ($, on) => {
     const clock = mock.clock(on, { now: START })
-    world(on, [], { steps: [usage({ cache_creation_input_tokens: 5000 })] })
+    const w = world(on, [], { steps: [usage({ cache_creation_input_tokens: 5000 })] })
     await $.session.start(session)
     await $.command.run(run('cache-watch', 'guard warn'))
     await $.turn.complete(turn())
-    await clock.advance(2 * HOUR)
-    // A hook above routed the first request past this one: only the 5k write of the second reaches turn.step here.
-    await step($, 1)
-    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 155000 }) }))
-    expect((await $.command.run(run('cache-watch', ''))).text).toMatch(/session     1 cold write paid/)
+    await clock.advance(37 * MIN)
+    // Two requests of 60k each never reached turn.step here; only the third, writing 5k, did. The total holds all three.
+    await step($, 2)
+    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 3 * 200000, cache_creation_input_tokens: 125000 }) }))
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run('cache-watch', ''))).text).toMatch(/session     0 cold writes paid/)
   })
 
   test('a Haiku 5.5 turn whose requests straddle 100k prices each write at its own tier', async ($, on) => {
