@@ -1025,7 +1025,7 @@ describe('hold card', () => {
     })
   }
 
-  for (const [kind, note] of [['bridge', /because it came from a remote session, where the card can't show\./], ['scheduled-trigger', /because no one was at the prompt to choose on the card\./]] as const) {
+  for (const [kind, note] of [['bridge', /because it came from a remote session, where the card can't show\./], ['scheduled-trigger', /because no one was at the prompt to choose on the card\./], ['sdk', /because no one was at the prompt to choose on the card\./]] as const) {
     test(`a ${kind} send goes through with the price, since no one there can press the card`, async ($, on) => {
       const clock = mock.clock(on, { now: START })
       const w = world(on, [])
@@ -1043,18 +1043,16 @@ describe('hold card', () => {
     })
   }
 
-  for (const kind of ['sdk', 'unclassified'] as const) {
-    test(`a ${kind} send is held like one typed at the prompt`, async ($, on) => {
-      const clock = mock.clock(on, { now: START })
-      const w = world(on, [])
-      await $.session.start({ ...session, surface: 'desktop', isInteractive: true })
-      await $.turn.complete(turn())
-      await clock.advance(3 * HOUR)
-      const first = await $.prompt.submit({ ...prompt('hi'), origin: { kind } })
-      expect(first.drop).toBe(HELD_DROP)
-      expect(w.entered).toEqual([])
-    })
-  }
+  test('an unclassified send is held like one typed at the prompt', async ($, on) => {
+    const clock = mock.clock(on, { now: START })
+    const w = world(on, [])
+    await $.session.start({ ...session, surface: 'desktop', isInteractive: true })
+    await $.turn.complete(turn())
+    await clock.advance(3 * HOUR)
+    const first = await $.prompt.submit({ ...prompt('hi'), origin: { kind: 'unclassified' } })
+    expect(first.drop).toBe(HELD_DROP)
+    expect(w.entered).toEqual([])
+  })
 
   test('a desktop host that attaches after session.start gets the band, not the status entry', async ($, on) => {
     const clock = mock.clock(on, { now: START })
@@ -1568,18 +1566,24 @@ describe('guard by origin', () => {
     })
   }
 
-  for (const origin of [
-    { kind: 'sdk' }, { kind: 'unclassified' },
-  ] satisfies PromptSubmitInput['origin'][]) {
-    test(`a cold ${origin.kind} prompt, which a person may have sent, is refused like a typed one`, async ($, on) => {
-      const clock = mock.clock(on, { now: START })
-      world(on, [])
-      await $.session.start(session)
-      await $.turn.complete(turn())
-      await clock.advance(3 * HOUR)
-      expect((await $.prompt.submit({ text: 'hi', wait: false, origin })).drop).toMatch(/^cache-watch:/)
-    })
-  }
+  test('a cold unclassified prompt, which a person may have sent, is refused like a typed one', async ($, on) => {
+    const clock = mock.clock(on, { now: START })
+    world(on, [])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await clock.advance(3 * HOUR)
+    expect((await $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'unclassified' } })).drop).toMatch(/^cache-watch:/)
+  })
+
+  test('a cold sdk prompt, the host\'s own turn, goes through with the price', async ($, on) => {
+    const clock = mock.clock(on, { now: START })
+    const w = world(on, [])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await clock.advance(3 * HOUR)
+    expect((await $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'sdk' } })).drop).toBe(undefined)
+    expect(w.logs.at(-1)).toMatch(/Sending anyway, because no one at this prompt sent it/)
+  })
 })
 
 describe('ping failures', () => {

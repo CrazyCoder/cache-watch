@@ -716,9 +716,13 @@ export function heldFrom(s: State, text: string): Held {
   return { text, tokens: s.ctx, rate: price ? `$${price[1]}/MTok` : 'the cache-write rate', coldUsd: coldUsd(s), warmUsd: warmUsd(s) }
 }
 
-/** Whether the send came from someone at a terminal or the desktop app, who sees the card. Remote Control, schedules, notifications and other sessions do not. */
+/**
+ * Whether the send came from someone at a terminal or the desktop app, who sees the card. A prompt typed in the desktop app
+ * arrives as composer; sdk is the host's own turn (the desktop app's event deliveries, `claude -p`), which no one there
+ * may be waiting to resend. Remote Control, schedules, notifications and other sessions do not see the card either.
+ */
 export function isAttended(origin: PromptOrigin): boolean {
-  return origin.kind === 'composer' || origin.kind === 'sdk' || origin.kind === 'unclassified'
+  return origin.kind === 'composer' || origin.kind === 'unclassified'
 }
 
 /** Whether a person sent this from a phone: over Remote Control, or through the Telegram relay. They see no card, and would wait on it for nothing. */
