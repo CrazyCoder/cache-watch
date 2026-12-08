@@ -3,7 +3,7 @@ import type { Plugin, TestBody } from 'claude-code/testing'
 import type { CommandRunInput, ConfigSetInput, ModelForkResult, On, PromptSubmitInput, RenderPropsOf, SessionStartInput, TurnCompleteInput, TurnUsage } from 'claude-code'
 
 import { statusIcons } from '../hooks/status-icons'
-import { COMPACTING_DROP, COMPACT_WAIT_MS, HELD_DROP, RESUME_LOG_AFTER_MS, autoWindow, bar, canHold, compactStatsSvg, fmtDuration, footerLabel, freshState, isRemote, parseCutoff, parseDuration, quoted, resetForClear, resolveTtl, restore, resumeNoteFrom, seedFromResume, statsSvg, warmShare } from '../hooks/register'
+import { COMPACTING_DROP, COMPACT_WAIT_MS, HELD_DROP, RESUME_LOG_AFTER_MS, autoWindow, bar, canHold, compactStatsSvg, fmtDuration, footerLabel, freshState, isBlank, isRemote, parseCutoff, parseDuration, quoted, resetForClear, resolveTtl, restore, resumeNoteFrom, seedFromResume, statsSvg, warmShare } from '../hooks/register'
 
 tier('user')
 
@@ -183,7 +183,7 @@ describe('cache indicator', () => {
   for (const surface of ['terminal', 'desktop'] as const) {
     test(`${surface}: unknown, warm, cold and warm again agree with the card`, async ($, on) => {
       const clock = mock.clock(on, { now: 10 * HOUR })
-      // The desktop band gives way to another mod's card, so only the terminal draws one beneath.
+      // The terminal row stacks under what is drawn beneath it; the desktop row draws over core's own.
       const w = world(on, [nothing], { bandText: surface === 'terminal' ? 'other mod' : undefined })
       await $.session.start({ ...session, surface, isInteractive: true })
       const ui = await $.ui.mount({ plugin: 'cache-watch', surface, component: 'AbovePrompt', props: bandProps })
@@ -651,6 +651,19 @@ describe('keepwarm', () => {
     expect(card.text).toMatch(/break-even  up to 20 pings at the read rate cost one cold write, about 18h20m of idle at one ping per 55m/)
   })
 
+  for (const model of ['claude-fable-5-2', 'claude-mythos-5-2']) {
+    test(`a ${model} ping counts its output at $40/MTok`, async ($, on) => {
+      const clock = mock.clock(on, { now: START })
+      const w = world(on, [{ read: 200000, write: 0, out: 1000 }])
+      await $.session.start(session)
+      await $.command.run(run('keepwarm', '6h'))
+      await $.turn.complete(turn({ usage: usage({ model }) }))
+      await clock.advance(55 * MIN)
+      // 200k read at $0.2 is $0.04 and 1k output at $40 is $0.04.
+      expect(w.status.at(-1)).toBe('keepwarm 5h05m left · ping in 55m · last ping read 200k $0.08')
+    })
+  }
+
   test('a partial write, a zero read, or a full write stops the loop; a ping\'s own few tokens do not', async ($, on) => {
     const clock = mock.clock(on, { now: START })
     const w = world(on, [{ read: 200000, write: 500 }, { read: 75000, write: 70000 }, warm])
@@ -1111,9 +1124,9 @@ describe('hold card', () => {
     expect(await ui.find({ text: /Resuming a cold chat|Cold write paid/ })).toBeUndefined()
   })
 
-  test('on the desktop the cards draw in cache-watch\'s own row while another mod draws in the band', async ($, on) => {
+  test('on the desktop core\'s own drawing of the row beneath leaves the cards in place', async ($, on) => {
     const clock = mock.clock(on, { now: START })
-    world(on, [], { bandText: 'another mod' })
+    world(on, [])
     on('prompt.fill', () => ({ isFilled: true }))
     await $.session.start({ ...session, surface: 'desktop', isInteractive: true })
     await $.turn.complete(turn())
@@ -1125,6 +1138,32 @@ describe('hold card', () => {
     await clock.advance(3 * HOUR)
     await $.prompt.submit(prompt('held'))
     expect(await isHeld(ui)).toBe(true)
+  })
+
+  test('on the desktop a card another mod draws in cache-watch\'s row takes it, except from the hold card', async ($, on) => {
+    const clock = mock.clock(on, { now: START })
+    world(on, [])
+    on('ui.render', { component: 'AbovePrompt', plugin: 'cache-watch' }, ($, e) => $.ui.resolve(e).Text({ children: ['another mod'] }))
+    on('prompt.fill', () => ({ isFilled: true }))
+    await $.session.start({ ...session, surface: 'desktop', isInteractive: true })
+    await $.turn.complete(turn())
+    await $.command.run(run('cache-watch', 'preview resume'))
+    await $.command.run(run('cache-watch', 'preview receipt'))
+    const ui = await $.ui.mount({ plugin: 'cache-watch', surface: 'desktop', component: 'AbovePrompt', props: tallBand })
+    expect(await ui.find({ text: /^another mod$/ })).toBeDefined()
+    expect(await ui.find({ text: /Resuming a cold chat|Cold write paid/ })).toBeUndefined()
+    await clock.advance(3 * HOUR)
+    await $.prompt.submit(prompt('held'))
+    expect(await isHeld(ui)).toBe(true)
+    expect(await ui.find({ text: /^another mod$/ })).toBeUndefined()
+  })
+
+  test('helpers: a band is blank only when it draws nothing', () => {
+    expect(isBlank(null)).toBe(true)
+    expect(isBlank({ type: 'engine', ref: 1 })).toBe(true)
+    expect(isBlank({ type: 'Box', props: {}, children: [{ type: 'Text', props: {}, children: [' '] }] } as never)).toBe(true)
+    expect(isBlank({ type: 'Text', props: {}, children: ['another mod'] } as never)).toBe(false)
+    expect(isBlank({ type: 'Box', props: {}, children: [{ type: 'Button', props: { label: '1' } }] } as never)).toBe(false)
   })
 
   test('a band that throws while drawn leaves another mod\'s card in place', async ($, on) => {
@@ -1784,6 +1823,32 @@ describe('per-request pricing and window extension', () => {
     await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 30 * 200000, cache_creation_input_tokens: 150000 }) }))
     expect(w.logs).toEqual([])
     expect((await $.command.run(run('cache-watch', ''))).text).toMatch(/session     0 cold writes paid/)
+  })
+
+  test('one request that re-writes half the context is a cold write, however small the requests after it', async ($, on) => {
+    const clock = mock.clock(on, { now: START })
+    world(on, [], { steps: [usage({ cache_creation_input_tokens: 120000 }), usage({ cache_creation_input_tokens: 5000 })] })
+    await $.session.start(session)
+    await $.command.run(run('cache-watch', 'guard warn'))
+    await $.turn.complete(turn())
+    await clock.advance(2 * HOUR)
+    await step($, 0)
+    await step($, 1)
+    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 125000 }) }))
+    expect((await $.command.run(run('cache-watch', ''))).text).toMatch(/session     1 cold write paid/)
+  })
+
+  test('a cold write in a request no step showed this hook still counts from the turn\'s total', async ($, on) => {
+    const clock = mock.clock(on, { now: START })
+    world(on, [], { steps: [usage({ cache_creation_input_tokens: 5000 })] })
+    await $.session.start(session)
+    await $.command.run(run('cache-watch', 'guard warn'))
+    await $.turn.complete(turn())
+    await clock.advance(2 * HOUR)
+    // A hook above routed the first request past this one: only the 5k write of the second reaches turn.step here.
+    await step($, 1)
+    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 155000 }) }))
+    expect((await $.command.run(run('cache-watch', ''))).text).toMatch(/session     1 cold write paid/)
   })
 
   test('a Haiku 5.5 turn whose requests straddle 100k prices each write at its own tier', async ($, on) => {

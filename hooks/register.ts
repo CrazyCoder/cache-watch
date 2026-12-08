@@ -380,6 +380,17 @@ export function footerLabel(s: State, now: number): FooterLabel | undefined {
 
 export const isBandSurface = (surface: unknown) => surface === 'terminal' || surface === 'desktop'
 
+/**
+ * Whether what the hooks beneath drew shows nothing: no element, blank text, Box and Text holding only that, or core's
+ * own drawing of this row (`engine`), which a host that stacks one row per mod hands back in place of a tree.
+ */
+export function isBlank(el: RenderElement | string | null | undefined): boolean {
+  if (el == null) return true
+  if (typeof el === 'string') return el.trim() === ''
+  if (el.type === 'engine') return true
+  return (el.type === 'Box' || el.type === 'Text') && (el.children ?? []).every(isBlank)
+}
+
 /** Whether a surface that draws the band is attached now. session.start's own `surface` is null when a host such as the desktop app runs the session. */
 async function hasBandSurface($: EngineInterface): Promise<boolean> {
   try {
@@ -1064,9 +1075,9 @@ export const register: Register = (on, options) => {
       $.clock.after(0, () => { $.ui.status(undefined) })
     }
     if (!s.hasBand || e.props.hasSurvey) return rest
-    // Each mod draws a row of its own, which the band stacks. The desktop draws its close control at the row's top
-    // right for this shape: a row of one Box and the Button, on a row that has nothing but flexDirection and gap.
-    // It shapes the row's top level only, so a card never wraps `rest`.
+    // The desktop draws its close control at the row's top right for this shape: a row of one Box and the Button,
+    // on a row that has nothing but flexDirection and gap. Any other shape leaves a labelled button.
+    // It shapes the row's top level only, so a card never wraps `rest`: that would take another mod's close control.
     const closable = (cards: RenderElement[], close: RenderElement, gap = 0) => {
       const { Box } = $.ui.resolve(e)
       return Box({ flexDirection: 'row', gap: 1, children: [
@@ -1169,6 +1180,10 @@ export const register: Register = (on, options) => {
       if (e.surface === 'desktop') return closable([holdCard, buttons], close, compact ? 0 : 1)
       return Box({ flexDirection: 'column', gap: compact ? 0 : 1, children: [rest, holdCard, buttons] })
     }
+    // A host that stacks one row per mod hands back core's drawing here. Where a mod's card reaches this row instead
+    // (a host that draws the band from one chain, or a hook naming cache-watch's row), the desktop shows one close
+    // control for it: the hold card takes the row, anything else gives way to that card.
+    if (e.surface === 'desktop' && !isBlank(rest)) return rest
     // A cold resume's note, styled like the compact hold card, in place of a transcript line no hook can restyle.
     const note = await read($, resumed)
     const notice: RenderElement[] = []
@@ -1221,7 +1236,7 @@ export const register: Register = (on, options) => {
     const noRow = !text || (s.deadline && now >= s.deadline)
     const paid = await read($, receipt)
     const noPill = !paid || now - paid.at >= RECEIPT_MS
-    // One close control a band: on the desktop it takes the resume card along with the receipt.
+    // One close control a row: on the desktop it takes the resume card along with the receipt.
     const closesNote = e.surface === 'desktop' && note !== null
     const dismiss = () => $.ui.resolve(e).Button({ key: closesNote ? 'resume-dismiss' : 'receipt-dismiss', label: 'Dismiss', role: 'dismiss', plain: true, onPress: () => {
       if (closesNote) void update($, resumed, () => null)
@@ -1650,12 +1665,15 @@ export const register: Register = (on, options) => {
       const write = !compacted ? written : writes ? writes.tokens : s.steps && s.coldWritePending ? written : 0
       // The sum also holds each request's new tool output, so a long warm turn can write half the context in all; when
       // the steps reported usage, a cold write is one request writing half of it again.
-      const rewrote = writes ? writes.largest : write
+      // A request this hook did not see (a hook above routed its step past it) still counts in the turn's total; before any
+      // compaction, what the seen steps leave of that total is read as one request, so it can still be the cold write.
+      const unseen = !compacted && writes ? Math.max(0, written - writes.tokens) : 0
+      const rewrote = writes ? Math.max(writes.largest, unseen) : write
       const full = prev > 20000 && rewrote >= 0.5 * prev
       if (full || (s.coldWritePending && write > 0)) {
-        // Priced per request when the steps reported usage; otherwise at the tier of the context the comeback re-sent.
+        // Priced per request when every write was seen in a step; otherwise at the tier of the context the comeback re-sent.
         const price = priceOf(s.lastModel, prev || s.ctx)
-        const usd = writes?.priced ? writes.usd : price ? write * price[1] / 1e6 : null
+        const usd = writes?.priced && !unseen ? writes.usd : price ? write * price[1] / 1e6 : null
         s.misses.push({ at: now, tokens: write, usd })
         const hold = autoWindow(s, now, AUTO_WARM_MS)
         const extend = hold > 0 && s.deadline < now + hold && s.offs === offs

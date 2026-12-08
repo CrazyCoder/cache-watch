@@ -108,7 +108,7 @@ After a paid cold write, a receipt pill above the prompt box says what the write
 
 ## Sharing the band with other mods
 
-Each mod draws a row of its own in the band above the prompt box, and Claude Code stacks the rows, so cache-watch's cards stand beside another mod's, such as prompt suggestions, each with its own close control.
+Claude Code draws a row for each mod in the band above the prompt box and stacks the rows, so cache-watch's cards stand beside another mod's, such as prompt suggestions. In the desktop app one close control in cache-watch's row dismisses its resume card and receipt pill together. Where another mod's card reaches cache-watch's own row, as on a Claude Code that draws the whole band from one chain, the hold card takes the row and the other cards give way while that card shows.
 
 ## Settings and environment
 
