@@ -108,7 +108,7 @@ After a paid cold write, a receipt pill above the prompt box says what the write
 
 ## Sharing the band with other mods
 
-The desktop app has one band above the prompt box and gives it one close control, so cards from two mods can't stand there side by side, each with its own cross. On the desktop the hold card takes the whole band, because your message waits on it. The resume card, the receipt pill and the status row give way while a mod listed after cache-watch draws there, such as prompt suggestions, and come back when it goes. A terminal stacks cache-watch's cards under the other mod's.
+Each mod draws a row of its own in the band above the prompt box, and Claude Code stacks the rows, so cache-watch's cards stand beside another mod's, such as prompt suggestions, each with its own close control.
 
 ## Settings and environment
 

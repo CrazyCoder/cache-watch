@@ -3,7 +3,7 @@ import type { Plugin, TestBody } from 'claude-code/testing'
 import type { CommandRunInput, ConfigSetInput, ModelForkResult, On, PromptSubmitInput, RenderPropsOf, SessionStartInput, TurnCompleteInput, TurnUsage } from 'claude-code'
 
 import { statusIcons } from '../hooks/status-icons'
-import { COMPACTING_DROP, COMPACT_WAIT_MS, HELD_DROP, RESUME_LOG_AFTER_MS, autoWindow, bar, canHold, compactStatsSvg, fmtDuration, footerLabel, freshState, isBlank, isRemote, parseCutoff, parseDuration, quoted, resetForClear, resolveTtl, restore, resumeNoteFrom, seedFromResume, statsSvg, warmShare } from '../hooks/register'
+import { COMPACTING_DROP, COMPACT_WAIT_MS, HELD_DROP, RESUME_LOG_AFTER_MS, autoWindow, bar, canHold, compactStatsSvg, fmtDuration, footerLabel, freshState, isRemote, parseCutoff, parseDuration, quoted, resetForClear, resolveTtl, restore, resumeNoteFrom, seedFromResume, statsSvg, warmShare } from '../hooks/register'
 
 tier('user')
 
@@ -1093,7 +1093,11 @@ describe('hold card', () => {
     await clock.advance(3 * HOUR)
     await $.prompt.submit(prompt('held'))
     const ui = await $.ui.mount({ plugin: 'cache-watch', surface: 'desktop', component: 'AbovePrompt', props: tallBand })
-    const shape = (tree: any) => [tree.type, Object.keys(tree.props ?? {}).sort().join(), tree.children.map((c: any) => c.type).join(), tree.children.at(-1).props.role]
+    // The band stacks each mod's row in a column of its own; the row is its only child here.
+    const shape = (band: any) => {
+      const tree = band.children[0]
+      return [tree.type, Object.keys(tree.props ?? {}).sort().join(), tree.children.map((c: any) => c.type).join(), tree.children.at(-1).props.role]
+    }
     const closable = ['Box', 'flexDirection,gap', 'Box,Button', 'dismiss']
     expect(shape(await ui.drawn())).toEqual(closable)
     await ui.press({ key: 'close' })
@@ -1109,7 +1113,7 @@ describe('hold card', () => {
     expect(await ui.find({ text: /Resuming a cold chat|Cold write paid/ })).toBeUndefined()
   })
 
-  test('on the desktop the hold card takes the band from another mod, and every other card gives way to it', async ($, on) => {
+  test('on the desktop the cards draw in cache-watch\'s own row while another mod draws in the band', async ($, on) => {
     const clock = mock.clock(on, { now: START })
     world(on, [], { bandText: 'another mod' })
     on('prompt.fill', () => ({ isFilled: true }))
@@ -1118,12 +1122,11 @@ describe('hold card', () => {
     await $.command.run(run('cache-watch', 'preview resume'))
     await $.command.run(run('cache-watch', 'preview receipt'))
     const ui = await $.ui.mount({ plugin: 'cache-watch', surface: 'desktop', component: 'AbovePrompt', props: tallBand })
-    const drawn: any = await ui.drawn()
-    expect([drawn.type, drawn.children]).toEqual(['Text', ['another mod']])
+    expect(await ui.find({ text: /Resuming a cold chat/ })).toBeDefined()
+    expect(await ui.find({ text: /Cold write paid/ })).toBeDefined()
     await clock.advance(3 * HOUR)
     await $.prompt.submit(prompt('held'))
     expect(await isHeld(ui)).toBe(true)
-    expect(await ui.find({ text: /another mod/ })).toBeUndefined()
   })
 
   test('a band that throws while drawn leaves another mod\'s card in place', async ($, on) => {
@@ -1149,12 +1152,6 @@ describe('hold card', () => {
     expect(await ui.find({ text: /Cold write paid/ })).toBeDefined()
   })
 
-  test('helpers: a band is blank only when it draws nothing', () => {
-    expect(isBlank(null)).toBe(true)
-    expect(isBlank({ type: 'Box', props: {}, children: [{ type: 'Text', props: {}, children: [' '] }] } as never)).toBe(true)
-    expect(isBlank({ type: 'Box', props: {}, children: [{ type: 'Button', props: { label: '1' } }] } as never)).toBe(false)
-  })
-
   test('a terminal keeps the labelled buttons where they stand', async ($, on) => {
     mock.clock(on, { now: START })
     world(on, [])
@@ -1163,7 +1160,7 @@ describe('hold card', () => {
     await $.command.run(run('cache-watch', 'preview resume'))
     await $.command.run(run('cache-watch', 'preview receipt'))
     const ui = await $.ui.mount({ plugin: 'cache-watch', surface: 'terminal', component: 'AbovePrompt', props: tallBand })
-    const top: any = await ui.drawn()
+    const top: any = (await ui.drawn() as any).children[0]
     expect([top.props.flexDirection, top.props.gap]).toEqual(['column', 1])
     expect(top.children.at(-1).props.flexDirection).toBe('row')
     await ui.press({ key: 'receipt-dismiss' })
